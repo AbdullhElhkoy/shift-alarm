@@ -25,6 +25,22 @@ jobs:
           cp -r lib build_app/lib
           cp pubspec.yaml build_app/pubspec.yaml
           python3 tool/patch_android.py build_app
+      - name: Fetch packages
+        working-directory: build_app
+        run: flutter pub get
+      # A release that runs R8 loses the generics flutter_local_notifications
+      # hands to Gson, and then every zonedSchedule throws at runtime. This asks
+      # Gradle what it would run and fails the build if minification is in it.
+      - name: Check that the release build does not shrink code
+        working-directory: build_app
+        run: |
+          chmod +x android/gradlew
+          ./android/gradlew -p android :app:assembleRelease --dry-run > /tmp/plan.txt
+          if grep -qE 'minifyReleaseWithR8|shrinkReleaseResources' /tmp/plan.txt; then
+            echo "::error::the release build would shrink code; flutter_local_notifications crashes at runtime"
+            exit 1
+          fi
+          echo "no minification task in the release plan: OK"
       - name: Build release APK
         working-directory: build_app
         run: |
