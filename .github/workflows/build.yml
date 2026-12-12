@@ -34,3 +34,14 @@ jobs:
         with:
           name: shift-alarm-apk
           path: build_app/build/app/outputs/flutter-apk/app-release.apk
+
+      # The universal APK carries three CPU builds and is 23 MB. Most phones
+      # (arm64) need one of them, so this is a second, smaller artifact for
+      # handing the app to somebody. The universal APK above is unchanged.
+      - name: Build a smaller arm64 APK
+        working-directory: build_app
+        run: flutter build apk --release --target-platform android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shift-alarm-apk-arm64
+          path: build_app/build/app/outputs/flutter-apk/app-release.apk
