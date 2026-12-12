@@ -232,15 +232,22 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    // one-off reminders: a title, a time, an optional note, the next week
+    // reminders ring once. A reminder whose time has already gone today is
+    // marked done and never rings again until somebody gives it a new time.
+    var remindersChanged = false;
     for (final reminder in reminders) {
-      if (!reminder.enabled) continue;
-      for (int i = 0; i < 7; i++) {
-        final d = DateTime(now.year, now.month, now.day + i);
-        final when = tz.TZDateTime(loc, d.year, d.month, d.day, reminder.hour, reminder.minute);
-        if (when.isBefore(now)) continue;
-        items.add(Upcoming(when, reminder.title, 'reminder', reminder.note));
+      if (!reminder.enabled || reminder.done) continue;
+      final when = tz.TZDateTime(
+          loc, now.year, now.month, now.day, reminder.hour, reminder.minute);
+      if (!when.isAfter(now)) {
+        reminder.done = true;
+        remindersChanged = true;
+        continue;
       }
+      items.add(Upcoming(when, reminder.title, 'reminder', reminder.note));
+    }
+    if (remindersChanged) {
+      await _sp.setString('reminders', jsonEncode(reminders.map((e) => e.toJson()).toList()));
     }
 
     int prayerCount = 0;

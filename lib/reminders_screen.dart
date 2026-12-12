@@ -78,6 +78,8 @@ class RemindersScreen extends StatelessWidget {
         hour: time.hour,
         minute: time.minute,
         enabled: existing?.enabled ?? true,
+        // a new time arms the reminder again
+        done: false,
       ),
     );
   }
@@ -111,7 +113,7 @@ class RemindersScreen extends StatelessWidget {
               const Text('التذكيرات المتكررة كل يوم', style: _h),
               const SizedBox(height: 4),
               const Text(
-                'التذكير بيتكرر كل يوم في نفس الوقت، وبيتبعت كإشعار عادي مش منبه وردية.',
+                'كل تذكير بيرن مرة واحدة في ميعاده، وبعد كده يبقى خلص. عدّل الوقت لو عايزه يرن تاني.',
                 style: TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),
@@ -124,6 +126,7 @@ class RemindersScreen extends StatelessWidget {
                     subtitle: Text(
                       [
                         fmtTime(reminder.hour, reminder.minute),
+                        if (reminder.done) 'خلص',
                         if (reminder.note.isNotEmpty) reminder.note,
                       ].join(' • '),
                     ),

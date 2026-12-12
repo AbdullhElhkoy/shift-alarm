@@ -45,6 +45,10 @@ class Reminder {
   int minute;
   bool enabled;
 
+  /// A reminder rings once. Once its moment has passed it is done, and only an
+  /// edit (a new time) arms it again.
+  bool done;
+
   Reminder({
     required this.uid,
     required this.title,
@@ -52,6 +56,7 @@ class Reminder {
     required this.hour,
     required this.minute,
     this.enabled = true,
+    this.done = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -61,6 +66,7 @@ class Reminder {
         'hour': hour,
         'minute': minute,
         'enabled': enabled,
+        'done': done,
       };
 
   factory Reminder.fromJson(Map<String, dynamic> j) => Reminder(
@@ -70,6 +76,7 @@ class Reminder {
         hour: j['hour'] as int? ?? 9,
         minute: j['minute'] as int? ?? 0,
         enabled: j['enabled'] as bool? ?? true,
+        done: j['done'] as bool? ?? false,
       );
 }
 
