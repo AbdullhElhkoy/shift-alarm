@@ -111,4 +111,88 @@ rules.write_text('''# Keep the notification plugin and Gson whole. R8 strips gen
 -dontwarn com.google.gson.**
 ''', encoding='utf-8')
 
+
+# ---- MainActivity: the phone's own ringtone picker, over a MethodChannel ----
+# Android 8+ takes a notification channel's sound from a URI the *system* plays,
+# so a chosen sound has to come from the system's ringtone list. That needs a
+# few lines of Kotlin; the Dart side calls "shift_alarm/sounds".
+main_activity = root / 'src' / 'main' / 'kotlin' / 'com' / 'abdullah' / 'shift_alarm' / 'MainActivity.kt'
+if main_activity.exists() and 'shift_alarm/sounds' not in main_activity.read_text(encoding='utf-8'):
+    main_activity.write_text("""package com.abdullah.shift_alarm
+
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+/**
+ * The phone's ringtone picker, exposed to Dart.
+ *
+ * A notification channel's sound is a URI the system plays, so the only sounds
+ * that genuinely work are the ones the system already knows: the ringtones in
+ * RingtoneManager. The picker below returns one of those.
+ */
+class MainActivity : FlutterActivity() {
+    private val channelName = "shift_alarm/sounds"
+    private val pickRequest = 4321
+    private var pendingResult: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "defaultAlarmSound" ->
+                        result.success(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.toString())
+                    "pick" -> openPicker(call.argument<String>("current"), result)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun openPicker(current: String?, result: MethodChannel.Result) {
+        if (pendingResult != null) {
+            result.error("busy", "the picker is already open", null)
+            return
+        }
+        pendingResult = result
+        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+            putExtra(
+                RingtoneManager.EXTRA_RINGTONE_TYPE,
+                RingtoneManager.TYPE_ALARM or RingtoneManager.TYPE_RINGTONE
+            )
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "\u0627\u062e\u062a\u0631 \u0646\u063a\u0645\u0629 \u0627\u0644\u0645\u0646\u0628\u0647")
+            if (current != null) {
+                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(current))
+            }
+        }
+        try {
+            startActivityForResult(intent, pickRequest)
+        } catch (e: Exception) {
+            pendingResult = null
+            result.error("no_picker", e.message, null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == pickRequest) {
+            val uri = if (resultCode == RESULT_OK) {
+                data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            } else {
+                null
+            }
+            pendingResult?.success(uri?.toString())
+            pendingResult = null
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+}
+""", encoding='utf-8')
+
 print('patched OK')

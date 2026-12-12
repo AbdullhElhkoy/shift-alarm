@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
+import 'features.dart';
 import 'models.dart';
 import 'notifications.dart';
+import 'plan.dart';
 import 'prayer.dart';
 
 class Upcoming {
@@ -26,6 +28,9 @@ class AppState extends ChangeNotifier {
   bool prayerEnabled = true;
   List<bool> prayerOn = [true, true, true, true, true];
   List<Rule> rules = [];
+  List<Reminder> reminders = [];
+  List<LeaveEntry> leaves = [];
+  AlarmSettings alarm = AlarmSettings();
   List<Upcoming> upcoming = [];
   String status = '';
 
@@ -61,6 +66,74 @@ class AppState extends ChangeNotifier {
     } else {
       rules = _defaults();
     }
+    final a = _sp.getString('alarm');
+    if (a != null) {
+      alarm = AlarmSettings.fromJson(Map<String, dynamic>.from(jsonDecode(a) as Map));
+    }
+    final rem = _sp.getString('reminders');
+    if (rem != null) {
+      reminders = (jsonDecode(rem) as List)
+          .map((e) => Reminder.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    final lv = _sp.getString('leaves');
+    if (lv != null) {
+      leaves = (jsonDecode(lv) as List)
+          .map((e) => LeaveEntry.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+  }
+
+  int get nextUid {
+    final used = <int>{
+      ...rules.map((r) => r.uid),
+      ...reminders.map((r) => r.uid),
+      ...leaves.map((l) => l.uid),
+    };
+    var id = 1;
+    while (used.contains(id)) {
+      id++;
+    }
+    return id;
+  }
+
+  bool isLeave(DateTime day) => isLeaveDay(leaves, day);
+
+  /// A leave entry is a record once its last day has passed: no edits, no
+  /// deletes. Returns true when it was removed.
+  bool removeLeave(LeaveEntry leave) {
+    if (isLocked(leave, DateTime.now())) return false;
+    leaves.removeWhere((l) => l.uid == leave.uid);
+    change(() {});
+    return true;
+  }
+
+  bool saveLeave(LeaveEntry leave) {
+    final existing = leaves.where((l) => l.uid == leave.uid).firstOrNull;
+    if (existing != null && isLocked(existing, DateTime.now())) return false;
+    final i = leaves.indexWhere((l) => l.uid == leave.uid);
+    if (i >= 0) {
+      leaves[i] = leave;
+    } else {
+      leaves.add(leave);
+    }
+    change(() {});
+    return true;
+  }
+
+  void upsertReminder(Reminder reminder) {
+    final i = reminders.indexWhere((r) => r.uid == reminder.uid);
+    if (i >= 0) {
+      reminders[i] = reminder;
+    } else {
+      reminders.add(reminder);
+    }
+    change(() {});
+  }
+
+  void removeReminder(Reminder reminder) {
+    reminders.removeWhere((r) => r.uid == reminder.uid);
+    change(() {});
   }
 
   Future<void> _persist() async {
@@ -73,6 +146,9 @@ class AppState extends ChangeNotifier {
     await _sp.setBool('prayerEnabled', prayerEnabled);
     await _sp.setString('prayerOn', jsonEncode(prayerOn));
     await _sp.setString('rules', jsonEncode(rules.map((e) => e.toJson()).toList()));
+    await _sp.setString('alarm', jsonEncode(alarm.toJson()));
+    await _sp.setString('reminders', jsonEncode(reminders.map((e) => e.toJson()).toList()));
+    await _sp.setString('leaves', jsonEncode(leaves.map((e) => e.toJson()).toList()));
   }
 
   void change(VoidCallback fn) {
@@ -146,11 +222,24 @@ class AppState extends ChangeNotifier {
           when = tz.TZDateTime(loc, d.year, d.month, d.day, r.hour, r.minute);
         }
         if (when.isBefore(now)) continue;
+        // a leave day is a day off: no shift alarm rings on it
+        if (!r.isZikr && isLeave(d)) continue;
         final title = r.label.isEmpty ? (r.isZikr ? 'ذكر' : 'منبه') : r.label;
         final body = r.isZikr
             ? r.body
             : (st == null ? '' : 'وردية ${shiftNames[st]} ${shiftHours[st]}');
         items.add(Upcoming(when, title, r.isZikr ? 'zikr' : 'alarm', body));
+      }
+    }
+
+    // one-off reminders: a title, a time, an optional note, the next week
+    for (final reminder in reminders) {
+      if (!reminder.enabled) continue;
+      for (int i = 0; i < 7; i++) {
+        final d = DateTime(now.year, now.month, now.day + i);
+        final when = tz.TZDateTime(loc, d.year, d.month, d.day, reminder.hour, reminder.minute);
+        if (when.isBefore(now)) continue;
+        items.add(Upcoming(when, reminder.title, 'reminder', reminder.note));
       }
     }
 
@@ -181,8 +270,25 @@ class AppState extends ChangeNotifier {
     int id = 1;
     String err = '';
     for (final it in list) {
+      // an alarm rings once and then snoozes itself: each follow-up is its own
+      // scheduled notification, so it fires with the app closed
+      final times = it.kind == 'alarm'
+          ? repeatTimes(it.when, alarm.snoozeMinutes, alarm.repeats)
+          : <DateTime>[it.when];
       try {
-        await NotificationService.schedule(id++, it.title, it.body, it.when, it.kind);
+        for (var i = 0; i < times.length; i++) {
+          final when = times[i];
+          if (when.isBefore(now)) continue;
+          final title = i == 0 ? it.title : '${it.title} (تذكير)';
+          await NotificationService.schedule(
+            id++,
+            title,
+            it.body,
+            tz.TZDateTime.from(when, loc),
+            it.kind,
+            settings: alarm,
+          );
+        }
       } catch (e) {
         err = '$e';
         break;
